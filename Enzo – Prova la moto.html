@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Enzo – Prova la moto</title>
+<meta name="claude:search" content="Videogioco di moto in cui scegli tra sei moto tutte chiamate Enzo, ognuna di un colore diverso, e le provi su strada schivando il traffico. Si gioca con tastiera o touch. Simile a un arcade di corse con visuale dall’alto.">
+<style>
+:root{--bg:#f1efe9;--ink:#1c1b19;--card:#fff;--line:#d8d4ca;--road:#3a3a3c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17171a;--ink:#f2f0ea;--card:#232327;--line:#3a3a40}}
+:root[data-theme="dark"]{--bg:#17171a;--ink:#f2f0ea;--card:#232327;--line:#3a3a40}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS",Verdana,sans-serif;min-height:100vh}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:2rem;margin:.2em 0;letter-spacing:-.02em;font-family:Impact,"Arial Black",sans-serif;font-weight:400}
+p{margin:.3em 0 1em;line-height:1.4}
+#garage{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:10px;cursor:pointer;text-align:left;color:var(--ink);font:inherit}
+.card:focus-visible{outline:3px solid var(--ink)}
+.card:hover{border-color:var(--ink)}
+.sw{height:34px;border-radius:8px;margin-bottom:8px;border:1px solid rgba(0,0,0,.25)}
+.card b{display:block;font-size:1.05rem}
+.st{display:flex;align-items:center;gap:6px;font-size:.75rem;margin-top:4px}
+.st i{flex:1;height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.st u{display:block;height:100%;background:var(--ink)}
+#game{display:none}
+.wrap{position:relative;max-width:360px;margin:0 auto}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#4f9d5a;touch-action:none}
+.hud{display:flex;justify-content:space-between;font-weight:bold;margin:6px 0}
+.pad{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px}
+.pad button{padding:16px 0;font:inherit;font-weight:bold;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--ink);touch-action:none;user-select:none}
+.pad button.on{background:var(--ink);color:var(--bg)}
+.back{margin-top:10px;padding:10px 14px;font:inherit;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+small{opacity:.7}
+</style>
+</head>
+<body>
+<main>
+<section id="menu">
+<h1>Scegli la tua Enzo</h1>
+<p>Sei moto, tutte chiamate Enzo, una per colore. Provale su strada e schiva il traffico: ognuna ha velocità, ripresa e maneggevolezza diverse.</p>
+<div id="garage"></div>
+</section>
+<section id="game">
+<div class="hud"><span id="nm"></span><span id="sc">0 m</span><span id="bs"></span></div>
+<div class="wrap"><canvas id="cv" width="360" height="560" aria-label="Pista"></canvas></div>
+<div class="pad">
+<button data-k="l">◀</button><button data-k="r">▶</button><button data-k="g">Gas</button><button data-k="b">Freno</button>
+</div>
+<p><small>Tastiera: frecce o WASD per guidare, R per ripartire, G per tornare al garage.</small></p>
+<button class="back" id="bk">Torna al garage</button>
+</section>
+</main>
+<script>
+const BIKES=[
+{n:'Rosso',c:'#e63946',max:11,acc:.12,hd:4.2},
+{n:'Blu',c:'#2f6fed',max:10,acc:.14,hd:4.8},
+{n:'Giallo',c:'#ffc400',max:9,acc:.17,hd:5.6},
+{n:'Verde',c:'#1fa463',max:12,acc:.09,hd:3.8},
+{n:'Arancio',c:'#ff7a00',max:10.5,acc:.11,hd:4.5},
+{n:'Nero',c:'#222222',max:11.5,acc:.10,hd:4.4}
+];
+const $=id=>document.getElementById(id);
+const cv=$('cv'),x=cv.getContext('2d');
+const W=360,H=560,RX=60,RW=240;
+let bike,st,keys={},best={},raf,last=0;
+function bar(v,a,b){return Math.round((v-a)/(b-a)*100)}
+BIKES.forEach((b,i)=>{
+ const e=document.createElement('button');e.className='card';
+ e.innerHTML='<div class="sw" style="background:'+b.c+'"></div><b>Enzo '+b.n+'</b>'+
+ '<div class="st">Velocità<i><u style="width:'+bar(b.max,8,12.5)+'%"></u></i></div>'+
+ '<div class="st">Ripresa<i><u style="width:'+bar(b.acc,.08,.18)+'%"></u></i></div>'+
+ '<div class="st">Curva<i><u style="width:'+bar(b.hd,3.5,6)+'%"></u></i></div>';
+ e.onclick=()=>start(i);$('garage').appendChild(e);
+});
+function start(i){
+ bike=BIKES[i];$('menu').style.display='none';$('game').style.display='block';
+ $('nm').textContent='Enzo '+bike.n;
+ $('bs').textContent='Record '+(best[bike.n]||0)+' m';
+ reset();cancelAnimationFrame(raf);last=0;raf=requestAnimationFrame(loop);
+}
+function reset(){st={x:W/2,v:4,d:0,cars:[],t:0,dash:0,dead:false,sp:0}}
+function garage(){cancelAnimationFrame(raf);$('game').style.display='none';$('menu').style.display='block'}
+$('bk').onclick=garage;
+addEventListener('keydown',e=>{
+ const k=e.key.toLowerCase();keys[k]=true;
+ if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+ if($('game').style.display==='block'){if(k==='r')reset();if(k==='g')garage();}
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.querySelectorAll('.pad button').forEach(b=>{
+ const k='pad'+b.dataset.k;
+ const on=e=>{e.preventDefault();keys[k]=true;b.classList.add('on')};
+ const off=e=>{keys[k]=false;b.classList.remove('on')};
+ b.addEventListener('pointerdown',on);b.addEventListener('pointerup',off);
+ b.addEventListener('pointerleave',off);b.addEventListener('pointercancel',off);
+});
+cv.addEventListener('pointerdown',()=>{if(st&&st.dead)reset()});
+const L=()=>keys.arrowleft||keys.a||keys.padl,R=()=>keys.arrowright||keys.d||keys.padr,
+ G=()=>keys.arrowup||keys.w||keys[' ']||keys.padg,B=()=>keys.arrowdown||keys.s||keys.padb;
+const COLS=['#8e44ad','#16a085','#c0392b','#7f8c8d','#2980b9','#d35400'];
+function loop(t){
+ const dt=Math.min(2,last?(t-last)/16.67:1);last=t;
+ if(!st.dead)update(dt);
+ draw();raf=requestAnimationFrame(loop);
+}
+function update(dt){
+ const s=st;
+ if(G())s.v+=bike.acc*dt*1.6;else s.v-=.03*dt;
+ if(B())s.v-=.25*dt;
+ s.v=Math.max(3,Math.min(bike.max,s.v));
+ const turn=bike.hd*(.55+s.v/bike.max*.45);
+ if(L())s.x-=turn*dt;if(R())s.x+=turn*dt;
+ s.sp=L()?-1:R()?1:0;
+ s.d+=s.v*dt*.1;s.dash=(s.dash+s.v*dt)%60;
+ s.t-=s.v*dt;
+ if(s.t<=0){
+  s.t=Math.max(70,230-s.d*.15)+Math.random()*80;
+  const lane=Math.floor(Math.random()*4);
+  s.cars.push({x:RX+30+lane*60,y:-80,sp:2+Math.random()*1.5,c:COLS[Math.floor(Math.random()*COLS.length)],w:30,h:56});
+ }
+ s.cars.forEach(c=>c.y+=(s.v-c.sp)*dt);
+ s.cars=s.cars.filter(c=>c.y<H+90);
+ // bordi strada: uscire dalla carreggiata fa rallentare
+ const hw=9;
+ if(s.x<RX+hw||s.x>RX+RW-hw){s.v=Math.max(3,s.v-.2*dt);s.x=Math.max(RX-6,Math.min(RX+RW+6,s.x));}
+ const by=H-110;
+ for(const c of s.cars){
+  if(Math.abs(c.x-s.x)<(c.w/2+7)&&Math.abs(c.y-by)<(c.h/2+24)){
+   s.dead=true;
+   const m=Math.floor(s.d);
+   if(m>(best[bike.n]||0)){best[bike.n]=m;$('bs').textContent='Record '+m+' m'}
+  }
+ }
+ $('sc').textContent=Math.floor(s.d)+' m';
+}
+function rr(a,b,w,h,r,f){x.beginPath();x.roundRect(a,b,w,h,r);x.fillStyle=f;x.fill()}
+function draw(){
+ const s=st;
+ x.fillStyle='#4f9d5a';x.fillRect(0,0,W,H);
+ x.fillStyle='#437f4c';
+ for(let i=-1;i<10;i++){const y=i*60+s.dash;x.fillRect(8,y,10,24);x.fillRect(W-22,y+30,10,24)}
+ x.fillStyle='#3a3a3c';x.fillRect(RX,0,RW,H);
+ x.fillStyle='#f2f2f2';x.fillRect(RX,0,4,H);x.fillRect(RX+RW-4,0,4,H);
+ for(let l=1;l<4;l++)for(let i=-1;i<10;i++)x.fillRect(RX+l*60-2,i*60+s.dash,4,30);
+ s.cars.forEach(c=>{
+  rr(c.x-c.w/2,c.y-c.h/2,c.w,c.h,7,c.c);
+  rr(c.x-c.w/2+4,c.y-c.h/2+10,c.w-8,12,3,'rgba(255,255,255,.55)');
+  rr(c.x-c.w/2+4,c.y+8,c.w-8,10,3,'rgba(0,0,0,.35)');
+ });
+ // moto
+ const by=H-110;
+ x.save();x.translate(s.x,by);x.rotate(s.sp*.18);
+ rr(-4,-26,8,12,3,'#111');rr(-4,14,8,12,3,'#111');
+ rr(-9,-16,18,34,8,bike.c);
+ x.strokeStyle=bike.c==='#222222'?'#ddd':'rgba(0,0,0,.45)';x.lineWidth=2;x.beginPath();x.roundRect(-9,-16,18,34,8);x.stroke();
+ rr(-14,-14,28,4,2,'#111');
+ x.fillStyle='#f4c9a0';x.beginPath();x.arc(0,0,6,0,7);x.fill();
+ x.fillStyle=bike.c==='#222222'?'#888':'#111';x.beginPath();x.arc(0,-1,5,0,7);x.fill();
+ x.restore();
+ // tachimetro
+ x.fillStyle='rgba(0,0,0,.55)';x.fillRect(8,H-30,110,22);
+ x.fillStyle='#fff';x.font='bold 13px Verdana';x.fillText(Math.round(s.v*14)+' km/h',16,H-14);
+ if(s.dead){
+  x.fillStyle='rgba(0,0,0,.65)';x.fillRect(0,0,W,H);
+  x.fillStyle='#fff';x.textAlign='center';
+  x.font='bold 34px Impact, sans-serif';x.fillText('Caduta!',W/2,H/2-20);
+  x.font='16px Verdana';x.fillText('Hai fatto '+Math.floor(s.d)+' m con Enzo '+bike.n,W/2,H/2+12);
+  x.fillText('Tocca o premi R per riprovare',W/2,H/2+40);
+  x.textAlign='left';
+ }
+}
+</script>
+</body>
+</html>
